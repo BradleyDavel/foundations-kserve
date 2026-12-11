@@ -1,0 +1,53 @@
+{{- if .Values.routing.enabled }}
+{{- $serviceName := include "llm-serving.fullname" . -}}
+{{- $poolName := .Values.routing.inferencePoolName | default (printf "%s-inference-pool" $serviceName) -}}
+{{- $backendName := printf "%s-http-activator" $serviceName -}}
+apiVersion: aigateway.envoyproxy.io/v1beta1
+kind: AIGatewayRoute
+metadata:
+  name: {{ $serviceName }}
+  namespace: {{ .Values.namespace | default .Release.Namespace }}
+  labels:
+    {{- include "llm-serving.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ required "routing.gateway.name is required when routing is enabled" .Values.routing.gateway.name | quote }}
+      namespace: {{ required "routing.gateway.namespace is required when routing is enabled" .Values.routing.gateway.namespace | quote }}
+      {{- with .Values.routing.gateway.sectionName }}
+      sectionName: {{ . | quote }}
+      {{- end }}
+  rules:
+    - matches:
+        - headers:
+            - type: Exact
+              name: x-ai-eg-model
+              value: {{ required "baseModel.name is required" .Values.baseModel.name | quote }}
+        {{- range $adapter := (.Values.lora.adapters | default (list)) }}
+        - headers:
+            - type: Exact
+              name: x-ai-eg-model
+              value: {{ required "every LoRA adapter requires a name" $adapter.name | quote }}
+        {{- end }}
+      backendRefs:
+        {{- if .Values.autoscaling.enabled }}
+        # Omitted group/kind means AIServiceBackend in Envoy AI Gateway v1.0.
+        - name: {{ $backendName | quote }}
+        {{- else }}
+        - group: inference.networking.k8s.io
+          kind: InferencePool
+          name: {{ $poolName | quote }}
+        {{- end }}
+      timeouts:
+        request: {{ required "routing.requestTimeout is required when routing is enabled" .Values.routing.requestTimeout | quote }}
+  {{- if .Values.routing.tokenTracking.enabled }}
+  llmRequestCosts:
+    - metadataKey: llm_input_token
+      type: InputToken
+    - metadataKey: llm_output_token
+      type: OutputToken
+    - metadataKey: llm_total_token
+      type: TotalToken
+  {{- end }}
+{{- end }}

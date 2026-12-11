@@ -1,0 +1,11 @@
+apiVersion: v2
+name: llm-serving
+description: KServe LLMInferenceService chart for shared base models and LoRA adapters
+type: application
+version: 0.4.0
+appVersion: "v0.21.0"
+keywords:
+  - kserve
+  - llm
+  - vllm
+  - lora

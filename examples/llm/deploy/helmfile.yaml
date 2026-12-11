@@ -1,0 +1,25 @@
+helmDefaults:
+  wait: true
+  atomic: false
+  timeout: 900
+
+releases:
+  - name: example-model-one
+    namespace: llm-examples
+    chart: ./chart
+    createNamespace: true
+    wait: false
+    values:
+      - ./chart/models/example.yaml
+
+  - name: example-model-two
+    namespace: llm-examples
+    chart: ./chart
+    createNamespace: true
+    wait: false
+    values:
+      - ./chart/models/example.yaml
+      - deployment:
+          name: example-model-two
+        baseModel:
+          name: example-model-two

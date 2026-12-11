@@ -1,0 +1,85 @@
+apiVersion: v2
+name: foundations-kserve
+description: Umbrella chart for KServe standard mode and LLMInferenceService dependencies
+type: application
+version: 0.5.0
+appVersion: "v0.21.0"
+
+dependencies:
+  - name: cert-manager
+    version: v1.17.0
+    repository: https://charts.jetstack.io
+    condition: cert-manager.enabled
+
+  - name: keda
+    version: 2.18.0
+    repository: https://kedacore.github.io/charts
+    condition: keda.enabled
+
+  - name: keda-add-ons-http
+    version: 0.16.0
+    repository: https://kedacore.github.io/charts
+    condition: keda-add-ons-http.enabled
+
+  - name: otel-add-on
+    version: v0.0.6
+    repository: oci://ghcr.io/kedify/charts
+    condition: otel-add-on.enabled
+
+  - name: opentelemetry-operator
+    version: 0.74.3
+    repository: https://open-telemetry.github.io/opentelemetry-helm-charts
+    condition: opentelemetry-operator.enabled
+
+  - name: gateway-helm
+    alias: envoy-gateway
+    version: v1.8.1
+    repository: oci://docker.io/envoyproxy
+    condition: envoy-gateway.enabled
+
+  - name: ai-gateway-crds-helm
+    alias: envoy-ai-gateway-crds
+    version: v1.0.0
+    repository: oci://docker.io/envoyproxy
+    condition: envoy-ai-gateway-crds.enabled
+
+  - name: ai-gateway-helm
+    alias: envoy-ai-gateway
+    version: v1.0.0
+    repository: oci://docker.io/envoyproxy
+    condition: envoy-ai-gateway.enabled
+
+  - name: lws
+    version: v0.8.0
+    repository: oci://registry.k8s.io/lws/charts
+    condition: lws.enabled
+
+  - name: nvidia-device-plugin
+    version: 0.17.1
+    repository: https://nvidia.github.io/k8s-device-plugin
+    condition: nvidia-device-plugin.enabled
+
+  - name: kserve-crd
+    version: v0.21.0
+    repository: oci://ghcr.io/kserve/charts
+    condition: kserve-crd.enabled
+
+  - name: kserve-llmisvc-crd
+    version: v0.21.0
+    repository: oci://ghcr.io/kserve/charts
+    condition: kserve-llmisvc-crd.enabled
+
+  - name: kserve-resources
+    version: v0.21.0
+    repository: oci://ghcr.io/kserve/charts
+    condition: kserve-resources.enabled
+
+  - name: kserve-llmisvc-resources
+    version: v0.21.0
+    repository: oci://ghcr.io/kserve/charts
+    condition: kserve-llmisvc-resources.enabled
+
+  - name: kserve-runtime-configs
+    version: v0.21.0
+    repository: oci://ghcr.io/kserve/charts
+    condition: kserve-runtime-configs.enabled

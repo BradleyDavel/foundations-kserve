@@ -1,0 +1,57 @@
+{{- with .Values.gateway }}
+{{- if .enabled }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: {{ .className | quote }}
+  labels:
+    {{- include "foundations-kserve.labels" $ | nindent 4 }}
+spec:
+  controllerName: {{ .controllerName | quote }}
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: {{ .name | quote }}
+  namespace: {{ .namespace | quote }}
+  labels:
+    {{- include "foundations-kserve.labels" $ | nindent 4 }}
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        replicas: {{ .deployment.replicas }}
+        container:
+          resources:
+            {{- toYaml .deployment.resources | nindent 12 }}
+      envoyService:
+        type: {{ .service.type | quote }}
+        {{- with .service.annotations }}
+        annotations:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: {{ .name | quote }}
+  namespace: {{ .namespace | quote }}
+  labels:
+    {{- include "foundations-kserve.labels" $ | nindent 4 }}
+spec:
+  gatewayClassName: {{ .className | quote }}
+  infrastructure:
+    parametersRef:
+      group: gateway.envoyproxy.io
+      kind: EnvoyProxy
+      name: {{ .name | quote }}
+  listeners:
+    - name: {{ .listener.name | quote }}
+      protocol: {{ .listener.protocol | quote }}
+      port: {{ .listener.port }}
+      allowedRoutes:
+        namespaces:
+          from: All
+{{- end }}
+{{- end }}

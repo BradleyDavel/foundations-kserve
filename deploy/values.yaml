@@ -1,0 +1,353 @@
+cert-manager:
+  enabled: false
+  crds:
+    enabled: true
+    keep: true
+  replicaCount: 1
+  podDisruptionBudget:
+    enabled: false
+  webhook:
+    replicaCount: 1
+  cainjector:
+    replicaCount: 1
+
+keda:
+  enabled: false
+  crds:
+    install: true
+
+# Shared request queue and external scaler used by model releases that opt in
+# to HTTP scale-to-zero. Keep this small in pre-production; the model's own
+# chart controls its cooldown and replica bounds.
+keda-add-ons-http:
+  enabled: false
+  operator:
+    replicas: 1
+    resources:
+      requests:
+        cpu: 20m
+        memory: 20Mi
+      limits:
+        cpu: 250m
+        memory: 64Mi
+  scaler:
+    replicas: 1
+    resources:
+      requests:
+        cpu: 20m
+        memory: 20Mi
+      limits:
+        cpu: 250m
+        memory: 64Mi
+  interceptor:
+    replicas:
+      min: 1
+      max: 1
+    directPodRouting: false
+    coldStart:
+      maxPendingRequests: 10
+    resources:
+      requests:
+        cpu: 20m
+        memory: 20Mi
+      limits:
+        cpu: 250m
+        memory: 64Mi
+
+otel-add-on:
+  enabled: false
+  validatingAdmissionPolicy:
+    enabled: false
+
+opentelemetry-operator:
+  enabled: false
+  manager:
+    collectorImage:
+      repository: otel/opentelemetry-collector-contrib
+
+envoy-gateway:
+  enabled: false
+  global:
+    images:
+      envoyGateway:
+        image: envoyproxy/gateway:v1.8.1
+        pullPolicy: IfNotPresent
+  deployment:
+    replicas: 1
+    envoyGateway:
+      resources:
+        requests:
+          cpu: 100m
+          memory: 128Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
+  config:
+    envoyGateway:
+      gateway:
+        controllerName: gateway.envoyproxy.io/gatewayclass-controller
+      logging:
+        level:
+          default: info
+      provider:
+        type: Kubernetes
+      extensionApis:
+        enableEnvoyPatchPolicy: true
+        enableBackend: true
+      extensionManager:
+        backendResources:
+          - group: inference.networking.k8s.io
+            kind: InferencePool
+            version: v1
+        hooks:
+          xdsTranslator:
+            translation:
+              listener:
+                includeAll: true
+              route:
+                includeAll: true
+              cluster:
+                includeAll: true
+              secret:
+                includeAll: true
+            post:
+              - Translation
+              - Cluster
+              - Route
+        service:
+          fqdn:
+            hostname: ai-gateway-controller.envoy-ai-gateway-system.svc.cluster.local
+            port: 1063
+
+envoy-ai-gateway-crds:
+  enabled: false
+
+envoy-ai-gateway:
+  enabled: false
+  controller:
+    image:
+      repository: envoyproxy/ai-gateway-controller
+      tag: v1.0.0
+    imagePullPolicy: IfNotPresent
+    mutatingWebhook:
+      certManager:
+        enable: true
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+  extProc:
+    image:
+      repository: envoyproxy/ai-gateway-extproc
+      tag: v1.0.0
+    imagePullPolicy: IfNotPresent
+  envoyGateway:
+    namespace: envoy-gateway-system
+
+lws:
+  enabled: false
+  enableCertManager: true
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+gateway:
+  enabled: false
+  className: envoy
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+  name: kserve-ingress-gateway
+  namespace: kserve
+  listener:
+    name: http
+    port: 80
+    protocol: HTTP
+  service:
+    type: LoadBalancer
+    annotations:
+      service.beta.kubernetes.io/aws-load-balancer-type: external
+      service.beta.kubernetes.io/aws-load-balancer-scheme: internal
+      service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
+      service.beta.kubernetes.io/aws-load-balancer-listener-attributes.TCP-80: tcp.idle_timeout.seconds=900
+      external-dns.alpha.kubernetes.io/hostname: llm-api.internal.foundations.cloud
+  deployment:
+    replicas: 1
+    resources:
+      requests:
+        cpu: 40m
+        memory: 128Mi
+      limits:
+        cpu: "1"
+        memory: 512Mi
+
+nvidia-device-plugin:
+  enabled: false
+  nodeSelector:
+    intent: llm-workload
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: karpenter.k8s.aws/instance-gpu-count
+                operator: In
+                values:
+                  - "1"
+  tolerations:
+    - key: CriticalAddonsOnly
+      operator: Exists
+    - key: nvidia.com/gpu
+      operator: Exists
+      effect: NoSchedule
+    - key: intent
+      operator: Equal
+      value: llm-workload
+      effect: NoSchedule
+  gfd:
+    enabled: false
+
+kserve-crd:
+  enabled: false
+
+kserve-llmisvc-crd:
+  enabled: false
+
+kserve-resources:
+  enabled: false
+  kserve:
+    createSharedResources: true
+    controller:
+      deploymentMode: Standard
+      gateway:
+        disableIstioVirtualHost: true
+        ingressGateway:
+          enableGatewayApi: true
+          kserveGateway: kserve/kserve-ingress-gateway
+          createGateway: false
+          className: envoy
+      resources:
+        limits:
+          cpu: 100m
+          memory: 300Mi
+        requests:
+          cpu: 100m
+          memory: 300Mi
+    storage:
+      resources:
+        requests:
+          cpu: 100m
+          memory: 512Mi
+        limits:
+          cpu: "1"
+          memory: 8Gi
+
+kserve-llmisvc-resources:
+  enabled: false
+  kserve:
+    createSharedResources: false
+    llmisvc:
+      createGIECRDs: true
+      controller:
+        image: kserve/llmisvc-controller
+        tag: v0.21.0
+        imagePullPolicy: IfNotPresent
+        replicas: 1
+        resources:
+          requests:
+            cpu: 100m
+            memory: 300Mi
+          limits:
+            cpu: 100m
+            memory: 300Mi
+
+kserve-runtime-configs:
+  enabled: false
+  kserve:
+    llmisvcConfigs:
+      enabled: true
+    servingruntime:
+      enabled: true
+      tensorflow:
+        disabled: true
+      mlserver:
+        disabled: true
+      sklearnserver:
+        disabled: true
+      xgbserver:
+        disabled: true
+      huggingfaceserver:
+        disabled: false
+        image: kserve/huggingfaceserver
+        tag: v0.21.0
+      huggingfaceserver_multinode:
+        disabled: true
+      tritonserver:
+        disabled: true
+      pmmlserver:
+        disabled: true
+      predictiveserver:
+        disabled: true
+      paddleserver:
+        disabled: true
+      lgbserver:
+        disabled: true
+      autogluonserver:
+        disabled: true
+      torchserve:
+        disabled: true
+      vllmserver:
+        disabled: true
+
+karpenter:
+  nodePool:
+    enabled: false
+    name: llm-workload
+    annotations: {}
+    labels:
+      intent: llm-workload
+    nodeClassRef:
+      group: karpenter.k8s.aws
+      kind: EC2NodeClass
+      name: llm-gpu
+    requirements:
+      - key: kubernetes.io/arch
+        operator: In
+        values:
+          - amd64
+      - key: kubernetes.io/os
+        operator: In
+        values:
+          - linux
+      - key: karpenter.sh/capacity-type
+        operator: In
+        values:
+          - spot
+          - on-demand
+      - key: node.kubernetes.io/instance-type
+        operator: In
+        values:
+          - g6.xlarge
+          - g6.2xlarge
+      - key: karpenter.k8s.aws/instance-gpu-count
+        operator: In
+        values:
+          - "1"
+    taints:
+      - key: intent
+        value: llm-workload
+        effect: NoSchedule
+    startupTaints: []
+    expireAfter: 720h
+    terminationGracePeriod: 10m
+    disruption:
+      consolidationPolicy: WhenEmptyOrUnderutilized
+      consolidateAfter: 5m
+    limits:
+      nvidia.com/gpu: "2"

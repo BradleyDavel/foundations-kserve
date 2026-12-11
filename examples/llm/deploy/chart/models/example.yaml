@@ -1,0 +1,40 @@
+deployment:
+  name: example-model-one
+  replicas: 1
+
+baseModel:
+  name: example-model-one
+  uri: hf://Qwen/Qwen3-4B-Instruct-2507
+
+runtime:
+  image: kserve/huggingfaceserver:v0.21.0-gpu
+  imagePullPolicy: IfNotPresent
+  env:
+    - name: VLLM_ADDITIONAL_ARGS
+      value: --max-model-len 4096 --gpu-memory-utilization 0.80 --enforce-eager
+
+serviceAccount:
+  name: default
+
+routing:
+  enabled: true
+  gateway:
+    name: kserve-ingress-gateway
+    namespace: kserve
+    sectionName: http
+
+autoscaling:
+  enabled: false
+
+resources:
+  limits:
+    nvidia.com/gpu: "1"
+
+scheduling:
+  nodeSelector:
+    intent: llm-workload
+  tolerations:
+    - key: intent
+      operator: Equal
+      value: llm-workload
+      effect: NoSchedule

@@ -1,0 +1,74 @@
+{{- $adapters := .Values.lora.adapters | default (list) -}}
+{{- $adapterCount := len $adapters -}}
+apiVersion: serving.kserve.io/v1alpha2
+kind: LLMInferenceService
+metadata:
+  name: {{ include "llm-serving.fullname" . }}
+  namespace: {{ .Values.namespace | default .Release.Namespace }}
+  labels:
+    {{- include "llm-serving.labels" . | nindent 4 }}
+    {{- with .Values.deployment.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- with .Values.deployment.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.workloadAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  model:
+    name: {{ required "baseModel.name is required" .Values.baseModel.name | quote }}
+    uri: {{ required "baseModel.uri is required" .Values.baseModel.uri | quote }}
+    {{- if gt $adapterCount 0 }}
+    lora:
+      {{- with .Values.lora.maxRank }}
+      maxRank: {{ . }}
+      {{- end }}
+      maxAdapters: {{ .Values.lora.maxAdapters | default $adapterCount }}
+      maxCpuAdapters: {{ .Values.lora.maxCpuAdapters | default (.Values.lora.maxAdapters | default $adapterCount) }}
+      adapters:
+        {{- range $adapter := $adapters }}
+        - name: {{ required "every LoRA adapter requires a name" $adapter.name | quote }}
+          uri: {{ required (printf "LoRA adapter %s requires a uri" ($adapter.name | default "<unnamed>")) $adapter.uri | quote }}
+        {{- end }}
+    {{- end }}
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.deployment.replicas }}
+  {{- end }}
+  {{- if and .Values.routing.enabled (not .Values.autoscaling.enabled) }}
+  router:
+    scheduler:
+      {{- with .Values.routing.schedulerTemplate }}
+      template:
+        {{- toYaml . | nindent 8 }}
+      {{- else }}
+      {}
+      {{- end }}
+  {{- end }}
+  template:
+    serviceAccountName: {{ required "serviceAccount.name is required; use an existing service account" .Values.serviceAccount.name | quote }}
+    {{- with .Values.scheduling.nodeSelector }}
+    nodeSelector:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- with .Values.scheduling.tolerations }}
+    tolerations:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    containers:
+      - name: main
+        {{- with .Values.runtime.image }}
+        image: {{ . | quote }}
+        imagePullPolicy: {{ $.Values.runtime.imagePullPolicy }}
+        {{- end }}
+        {{- with .Values.runtime.env }}
+        env:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+        {{- with .Values.resources }}
+        resources:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}

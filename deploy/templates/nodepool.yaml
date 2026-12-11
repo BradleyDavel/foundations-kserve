@@ -1,0 +1,48 @@
+{{- with .Values.karpenter.nodePool }}
+{{- if .enabled }}
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: {{ .name | quote }}
+  labels:
+    {{- include "foundations-kserve.labels" $ | nindent 4 }}
+  {{- with .annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  template:
+    metadata:
+      labels:
+        {{- toYaml .labels | nindent 8 }}
+    spec:
+      nodeClassRef:
+        group: {{ .nodeClassRef.group | quote }}
+        kind: {{ .nodeClassRef.kind | quote }}
+        name: {{ .nodeClassRef.name | quote }}
+      requirements:
+        {{- toYaml .requirements | nindent 8 }}
+      {{- with .taints }}
+      taints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .startupTaints }}
+      startupTaints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .expireAfter }}
+      expireAfter: {{ . | quote }}
+      {{- end }}
+      {{- with .terminationGracePeriod }}
+      terminationGracePeriod: {{ . | quote }}
+      {{- end }}
+  {{- with .disruption }}
+  disruption:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .limits }}
+  limits:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}
+{{- end }}

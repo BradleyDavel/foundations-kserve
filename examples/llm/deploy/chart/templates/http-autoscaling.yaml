@@ -1,0 +1,87 @@
+{{- if .Values.autoscaling.enabled }}
+{{- $serviceName := include "llm-serving.fullname" . -}}
+{{- $namespace := .Values.namespace | default .Release.Namespace -}}
+{{- $backendName := printf "%s-http-activator" $serviceName -}}
+{{- $scaleTargetName := .Values.autoscaling.scaleTargetName | default (printf "%s-kserve" $serviceName) -}}
+{{- $targetServiceName := .Values.autoscaling.targetServiceName | default (printf "%s-kserve-workload-svc" $serviceName) -}}
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: Backend
+metadata:
+  name: {{ $backendName }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "llm-serving.labels" . | nindent 4 }}
+spec:
+  endpoints:
+    - fqdn:
+        hostname: {{ printf "%s.%s.svc.cluster.local" .Values.autoscaling.interceptor.serviceName .Values.autoscaling.interceptor.namespace | quote }}
+        port: {{ .Values.autoscaling.interceptor.port }}
+---
+apiVersion: aigateway.envoyproxy.io/v1beta1
+kind: AIServiceBackend
+metadata:
+  name: {{ $backendName }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "llm-serving.labels" . | nindent 4 }}
+spec:
+  schema:
+    name: OpenAI
+  backendRef:
+    group: gateway.envoyproxy.io
+    kind: Backend
+    name: {{ $backendName }}
+  headerMutation:
+    set:
+      - name: x-keda-http-route
+        value: {{ $serviceName | quote }}
+---
+apiVersion: http.keda.sh/v1beta1
+kind: InterceptorRoute
+metadata:
+  name: {{ $serviceName }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "llm-serving.labels" . | nindent 4 }}
+spec:
+  target:
+    service: {{ $targetServiceName }}
+    port: {{ .Values.autoscaling.targetServicePort }}
+  rules:
+    - headers:
+        - name: x-keda-http-route
+          value: {{ $serviceName | quote }}
+  scalingMetric:
+    concurrency:
+      targetValue: {{ .Values.autoscaling.targetConcurrency }}
+  coldStart:
+    maxPendingRequests: {{ .Values.autoscaling.maxPendingRequests }}
+  timeouts:
+    request: {{ .Values.autoscaling.timeouts.request | quote }}
+    readiness: {{ .Values.autoscaling.timeouts.readiness | quote }}
+    responseHeader: {{ .Values.autoscaling.timeouts.responseHeader | quote }}
+---
+# Keep this document after InterceptorRoute. The external scaler needs the
+# route to exist before it can return a metric specification to KEDA.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ $serviceName }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "llm-serving.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ $scaleTargetName }}
+  pollingInterval: {{ .Values.autoscaling.pollingInterval }}
+  cooldownPeriod: {{ .Values.autoscaling.cooldownPeriod }}
+  minReplicaCount: {{ .Values.autoscaling.minReplicas }}
+  maxReplicaCount: {{ .Values.autoscaling.maxReplicas }}
+  triggers:
+    - type: external-push
+      metadata:
+        scalerAddress: {{ .Values.autoscaling.interceptor.scalerAddress | quote }}
+        interceptorRoute: {{ $serviceName | quote }}
+{{- end }}

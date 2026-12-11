@@ -1,0 +1,202 @@
+helmDefaults:
+  wait: true
+  atomic: false
+  skipDeps: true
+  skipSchemaValidation: true
+  timeout: 600
+  args:
+    - --skip-schema-validation
+
+releases:
+  - name: cert-manager
+    namespace: cert-manager
+    chart: .
+    createNamespace: true
+    values:
+      - ./values.yaml
+      - cert-manager:
+          enabled: true
+
+  - name: keda
+    namespace: keda
+    chart: .
+    createNamespace: true
+    values:
+      - ./values.yaml
+      - keda:
+          enabled: true
+
+  - name: keda-http-add-on
+    namespace: keda
+    chart: .
+    createNamespace: true
+    needs:
+      - keda/keda
+    values:
+      - ./values.yaml
+      - keda-add-ons-http:
+          enabled: true
+
+  - name: keda-otel-scaler
+    namespace: keda
+    chart: .
+    createNamespace: true
+    needs:
+      - keda/keda
+    values:
+      - ./values.yaml
+      - otel-add-on:
+          enabled: true
+
+  - name: opentelemetry-operator
+    namespace: opentelemetry-operator
+    chart: .
+    createNamespace: true
+    needs:
+      - cert-manager/cert-manager
+    values:
+      - ./values.yaml
+      - opentelemetry-operator:
+          enabled: true
+
+  - name: envoy-gateway
+    namespace: envoy-gateway-system
+    chart: .
+    createNamespace: true
+    values:
+      - ./values.yaml
+      - envoy-gateway:
+          enabled: true
+
+  - name: envoy-ai-gateway-crds
+    namespace: envoy-ai-gateway-system
+    chart: .
+    createNamespace: true
+    needs:
+      - envoy-gateway-system/envoy-gateway
+    values:
+      - ./values.yaml
+      - envoy-ai-gateway-crds:
+          enabled: true
+
+  - name: leader-worker-set
+    namespace: lws-system
+    chart: .
+    createNamespace: true
+    needs:
+      - cert-manager/cert-manager
+    values:
+      - ./values.yaml
+      - lws:
+          enabled: true
+
+  - name: nvidia-device-plugin
+    namespace: nvidia-device-plugin
+    chart: .
+    createNamespace: true
+    values:
+      - ./values.yaml
+      - nvidia-device-plugin:
+          enabled: true
+
+  - name: kserve-crd
+    namespace: kserve
+    chart: .
+    createNamespace: true
+    values:
+      - ./values.yaml
+      - kserve-crd:
+          enabled: true
+
+  - name: kserve-llmisvc-crd
+    namespace: kserve
+    chart: .
+    createNamespace: true
+    needs:
+      - kserve/kserve-crd
+    values:
+      - ./values.yaml
+      - kserve-llmisvc-crd:
+          enabled: true
+
+  - name: kserve-resources
+    namespace: kserve
+    chart: .
+    createNamespace: true
+    needs:
+      - cert-manager/cert-manager
+      - keda/keda
+      - keda/keda-otel-scaler
+      - opentelemetry-operator/opentelemetry-operator
+      - envoy-gateway-system/envoy-gateway
+      - kserve/kserve-crd
+      - kserve/kserve-llmisvc-crd
+    values:
+      - ./values.yaml
+      - kserve-resources:
+          enabled: true
+
+  - name: kserve-llmisvc-resources
+    namespace: kserve
+    chart: .
+    createNamespace: true
+    needs:
+      - cert-manager/cert-manager
+      - envoy-gateway-system/envoy-gateway
+      - lws-system/leader-worker-set
+      - kserve/kserve-llmisvc-crd
+      - kserve/kserve-resources
+    values:
+      - ./values.yaml
+      - kserve-llmisvc-resources:
+          enabled: true
+
+  - name: envoy-ai-gateway
+    namespace: envoy-ai-gateway-system
+    chart: .
+    createNamespace: true
+    needs:
+      - cert-manager/cert-manager
+      - envoy-gateway-system/envoy-gateway
+      - envoy-ai-gateway-system/envoy-ai-gateway-crds
+      - kserve/kserve-llmisvc-resources
+    values:
+      - ./values.yaml
+      - envoy-ai-gateway:
+          enabled: true
+
+  - name: kserve-llm-gateway
+    namespace: kserve
+    chart: .
+    createNamespace: true
+    needs:
+      - envoy-gateway-system/envoy-gateway
+      - envoy-ai-gateway-system/envoy-ai-gateway
+      - kserve/kserve-llmisvc-resources
+    values:
+      - ./values.yaml
+      - gateway:
+          enabled: true
+
+  - name: kserve-runtime-configs
+    namespace: kserve
+    chart: .
+    createNamespace: true
+    needs:
+      - kserve/kserve-resources
+      - kserve/kserve-llmisvc-resources
+      - kserve/kserve-llm-gateway
+    values:
+      - ./values.yaml
+      - kserve-runtime-configs:
+          enabled: true
+
+  - name: kserve-llm-nodepool
+    namespace: kserve
+    chart: .
+    createNamespace: true
+    values:
+      - ./values.yaml
+      - karpenter:
+          nodePool:
+            enabled: true
