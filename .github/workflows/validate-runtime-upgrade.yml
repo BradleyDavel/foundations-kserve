@@ -141,3 +141,45 @@ jobs:
           kubectl -n fixture wait deploy/test-http --for=jsonpath='{.status.readyReplicas}'=1 --timeout=120s
           kill "$forward"
           echo 'HTTP request through interceptor returned expected backend content and scaled test workload from 0 to 1.'
+          kubectl -n fixture create deployment test-otel --image=nginx:1.27-alpine
+          cat <<'YAML' | kubectl apply -f -
+          apiVersion: keda.sh/v1alpha1
+          kind: ScaledObject
+          metadata:
+            name: test-otel
+            namespace: fixture
+          spec:
+            scaleTargetRef:
+              name: test-otel
+            minReplicaCount: 1
+            maxReplicaCount: 3
+            triggers:
+              - type: external
+                metadata:
+                  scalerAddress: keda-otel-scaler.keda.svc:4318
+                  metricQuery: keda_fixture_queue_depth
+                  targetValue: '5'
+                  operationOverTime: last_one
+          YAML
+          kubectl -n fixture rollout status deploy/test-otel --timeout=120s
+          test "$(kubectl -n fixture get deploy/test-otel -o jsonpath='{.status.readyReplicas}')" = 1
+          python3 -m venv "$RUNNER_TEMP/otel-python"
+          "$RUNNER_TEMP/otel-python/bin/pip" -q install opentelemetry-proto==1.39.0 grpcio==1.78.0
+          kubectl -n keda port-forward --address 127.0.0.1 svc/keda-otel-scaler 14317:4317 > "$RUNNER_TEMP/otel-port.log" 2>&1 &
+          forward=$!
+          "$RUNNER_TEMP/otel-python/bin/python" - <<'PY'
+          import time
+          import grpc
+          from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import ExportMetricsServiceRequest
+          from opentelemetry.proto.metrics.v1.metrics_pb2 import ResourceMetrics, ScopeMetrics, Metric, Gauge, NumberDataPoint
+          c = grpc.insecure_channel("127.0.0.1:14317")
+          grpc.channel_ready_future(c).result(timeout=30)
+          export = c.unary_unary("/opentelemetry.proto.collector.metrics.v1.MetricsService/Export")
+          req = ExportMetricsServiceRequest(resource_metrics=[ResourceMetrics(scope_metrics=[ScopeMetrics(metrics=[Metric(name="keda_fixture_queue_depth", gauge=Gauge(data_points=[NumberDataPoint(time_unix_nano=time.time_ns(), as_int=12)]))])])])
+          export(req.SerializeToString(), timeout=10)
+          print("Sent synthetic OTLP gauge 12 to the deployed scaler receiver.")
+          PY
+          kubectl -n fixture wait scaledobject/test-otel --for=condition=Ready --timeout=90s
+          kubectl -n fixture wait deploy/test-otel --for=jsonpath='{.status.readyReplicas}'=3 --timeout=90s
+          kill "$forward"
+          echo 'Synthetic gauge traveled through the deployed OTel receiver and external scaler; workload scaled 1 to 3.'
