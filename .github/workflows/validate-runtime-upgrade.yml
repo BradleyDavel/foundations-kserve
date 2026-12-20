@@ -23,11 +23,9 @@ jobs:
           git init kserve
           git -C kserve fetch --depth=1 https://github.com/BradleyDavel/foundations-kserve.git ca40a7a7782614138bb33208487a82e25c474e1a
           git -C kserve checkout --detach FETCH_HEAD
-          cp -a kserve candidate
-          helm repo add keda https://kedacore.github.io/charts
-          helm pull keda/keda --version 2.21.2 --destination candidate/deploy/charts
-          sed -i 's/version: 2.18.3/version: 2.21.2/' candidate/deploy/Chart.yaml
-          rm candidate/deploy/charts/keda-2.18.3.tgz
+          git init candidate
+          git -C candidate fetch --depth=1 https://github.com/BradleyDavel/foundations-kserve.git 563249098097edcdd2a553596d59cd6cb3ec83c8
+          git -C candidate checkout --detach FETCH_HEAD
           kind create cluster --name keda-ci --image kindest/node:v1.34.0 --wait 180s
           finish() {
             code=$?
@@ -227,7 +225,13 @@ jobs:
             fi
           }
           make_chart bridge-base "$SRC_KEDA"
-          make_chart bridge-target "$DEST_KEDA"
+          if [ "$DEST_KEDA" = 2.21.2 ]; then
+            git init bridge-target
+            git -C bridge-target fetch --depth=1 https://github.com/BradleyDavel/foundations-kserve.git 563249098097edcdd2a553596d59cd6cb3ec83c8
+            git -C bridge-target checkout --detach FETCH_HEAD
+          else
+            make_chart bridge-target "$DEST_KEDA"
+          fi
           kind create cluster --name keda-ci --image "kindest/node:$KUBE_VERSION" --wait 180s
           finish() {
             code=$?
