@@ -91,3 +91,53 @@ jobs:
           kubectl -n fixture patch scaledobject/workout --type=json -p='[{"op":"replace","path":"/spec/triggers/0/metadata/desiredReplicas","value":"3"}]'
           await_replicas 3
           echo "KEDA and its add-ons rolled out; existing scaler preserved and scaled workload from 2 to 3 on Kubernetes 1.34."
+          kubectl -n fixture create deployment test-http --image=nginx:1.27-alpine
+          kubectl -n fixture expose deployment test-http --port 80
+          cat <<'YAML' | kubectl apply -f -
+          apiVersion: http.keda.sh/v1beta1
+          kind: InterceptorRoute
+          metadata:
+            name: test-http
+            namespace: fixture
+          spec:
+            target:
+              service: test-http
+              port: 80
+            rules:
+              - hosts: [fixture.test]
+            scalingMetric:
+              requestRate:
+                targetValue: 2
+                window: 15s
+                granularity: 1s
+          ---
+          apiVersion: keda.sh/v1alpha1
+          kind: ScaledObject
+          metadata:
+            name: test-http
+            namespace: fixture
+          spec:
+            scaleTargetRef:
+              name: test-http
+            minReplicaCount: 0
+            maxReplicaCount: 3
+            pollingInterval: 5
+            cooldownPeriod: 15
+            triggers:
+              - type: external-push
+                metadata:
+                  scalerAddress: keda-add-ons-http-external-scaler.keda:9090
+                  interceptorRoute: test-http
+          YAML
+          kubectl -n fixture wait interceptorroute/test-http --for=condition=Ready --timeout=120s
+          kubectl -n fixture wait scaledobject/test-http --for=condition=Ready --timeout=120s
+          kubectl -n fixture wait deploy/test-http --for=jsonpath='{.spec.replicas}'=0 --timeout=120s
+          kubectl -n fixture wait --for=delete pods -l app=test-http --timeout=120s
+          kubectl -n keda port-forward --address 127.0.0.1 svc/keda-add-ons-http-interceptor-proxy 18090:8080 > "$RUNNER_TEMP/http-port.log" 2>&1 &
+          forward=$!
+          for _ in {1..40}; do grep -q 'Forwarding from' "$RUNNER_TEMP/http-port.log" && break; sleep 1; done
+          curl --fail --silent --show-error --max-time 120 -H 'Host: fixture.test' http://127.0.0.1:18090/ > "$RUNNER_TEMP/http-response"
+          grep -q 'Welcome to nginx' "$RUNNER_TEMP/http-response"
+          kubectl -n fixture wait deploy/test-http --for=jsonpath='{.status.readyReplicas}'=1 --timeout=120s
+          kill "$forward"
+          echo 'HTTP request through interceptor returned expected backend content and scaled test workload from 0 to 1.'
