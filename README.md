@@ -98,6 +98,8 @@ The Envoy controllers configure the proxy from the model routes.
 
 ## Configure the platform
 
+The bundled KEDA 2.21 chart targets [Kubernetes 1.34–1.36](https://keda.sh/docs/2.21/operate/cluster/). Verify the server version before upgrading KEDA. Users of bound service-account tokens should configure explicit token audiences as described in the [KEDA upgrade notes](https://github.com/kedacore/keda/releases/tag/v2.21.0).
+
 Edit [deploy/values.yaml](deploy/values.yaml) before deployment.
 
 Review these settings:
