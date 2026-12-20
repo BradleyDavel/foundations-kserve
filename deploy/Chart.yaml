@@ -12,7 +12,7 @@ dependencies:
     condition: cert-manager.enabled
 
   - name: keda
-    version: 2.18.0
+    version: 2.18.3
     repository: https://kedacore.github.io/charts
     condition: keda.enabled
 
