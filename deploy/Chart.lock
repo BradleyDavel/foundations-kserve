@@ -4,7 +4,7 @@ dependencies:
   version: v1.17.0
 - name: keda
   repository: https://kedacore.github.io/charts
-  version: 2.18.3
+  version: 2.21.2
 - name: keda-add-ons-http
   repository: https://kedacore.github.io/charts
   version: 0.16.0
@@ -44,5 +44,5 @@ dependencies:
 - name: kserve-runtime-configs
   repository: oci://ghcr.io/kserve/charts
   version: v0.21.0
-digest: sha256:8d618ed360c11942de69eaebb83dd61ae320bd224690a904ee2ee206618b2555
+digest: sha256:36e32b40b761c3c80f53a263550b1fafd767eb5ca0fb9b7411bd66c3d6095806
 generated: "2026-12-11T22:26:52.932143+04:00"
