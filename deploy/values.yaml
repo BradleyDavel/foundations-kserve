@@ -21,6 +21,8 @@ keda:
 # chart controls its cooldown and replica bounds.
 keda-add-ons-http:
   enabled: false
+  images:
+    tag: "0.16.1"
   operator:
     replicas: 1
     resources:
