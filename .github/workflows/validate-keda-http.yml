@@ -40,16 +40,26 @@ jobs:
           b=[x for x in yaml.safe_load_all(open('candidate.yml')) if x]
           assert len(a)==len(b)
           changes=[]
+          def versions(x):
+              if isinstance(x,dict):
+                  for k,v in x.items():
+                      if k=='app.kubernetes.io/version' and v=='0.16.0': x[k]='0.16.1'
+                      else: versions(v)
+              elif isinstance(x,list):
+                  for v in x: versions(v)
           for x,y in zip(a,b):
               if x==y: continue
-              assert x['kind']=='Deployment', (x['kind'], x['metadata']['name'])
               assert x['metadata']['name']==y['metadata']['name']
-              for c,d in zip(x['spec']['template']['spec']['containers'],y['spec']['template']['spec']['containers']):
-                  if c['image']!=d['image']:
-                      assert c['image'].endswith(':0.16.0') and d['image']==c['image'].replace(':0.16.0', ':0.16.1')
-                      changes.append((x['metadata']['name'],d['image']))
-                      c['image']=d['image']
-              assert x==y, x['metadata']['name']
+              assert x['kind']==y['kind']
+              assert x['metadata']['name'].startswith('keda-add-ons-http'), (x['kind'], x['metadata']['name'])
+              versions(x)
+              if x['kind']=='Deployment':
+                  for c,d in zip(x['spec']['template']['spec']['containers'],y['spec']['template']['spec']['containers']):
+                      if c['image']!=d['image']:
+                          assert c['image'].endswith(':0.16.0') and d['image']==c['image'].replace(':0.16.0', ':0.16.1')
+                          changes.append((x['metadata']['name'],d['image']))
+                          c['image']=d['image']
+              assert x==y, (x,y)
           assert len(changes)==3, changes
           print('All 17 release renders: preserved',len(a),'objects; changed images',changes)
           PY
