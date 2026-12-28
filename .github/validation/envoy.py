@@ -24,10 +24,12 @@ def crds(path):
     print(yaml.safe_dump_all(data))
 
 def fixture(path):
-    data=docs(path)
+    data=[x for x in docs(path) if x["kind"]!="InferenceObjective"]
     for x in data:
         if x["kind"]=="Deployment":
             for c in x["spec"]["template"]["spec"]["containers"]:
+                if c["name"]=="epp":
+                    c["image"]="registry.k8s.io/gateway-api-inference-extension/epp:v1.5.0"
                 if c["image"].startswith("docker.io/envoyproxy/ai-gateway-testupstream:"):
                     c["image"]="docker.io/envoyproxy/ai-gateway-testupstream:v1.0.0@sha256:ee4094a90486caabf43c1ce9abe00259791e257125a10bce1c5807c17ddbb447"
     parent={"group":"gateway.networking.k8s.io","kind":"Gateway","name":"kserve-ingress-gateway","namespace":"kserve"}
