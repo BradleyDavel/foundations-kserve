@@ -1,0 +1,75 @@
+name: Validate Envoy gateway interim mitigation
+on:
+  push:
+    branches: ["validation/envoy-gateway-final-20261228"]
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Prepare isolated tools
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/baseline"
+          curl -fsSL https://get.helm.sh/helm-v3.19.4-linux-amd64.tar.gz | tar -xz -C "$RUNNER_TEMP"
+          mv "$RUNNER_TEMP/linux-amd64/helm" "$RUNNER_TEMP/bin/helm"
+          curl -fsSL https://github.com/helmfile/helmfile/releases/download/v1.9.0/helmfile_1.9.0_linux_amd64.tar.gz | tar -xz -C "$RUNNER_TEMP/bin" helmfile
+          curl -fsSL https://kind.sigs.k8s.io/dl/v0.30.0/kind-linux-amd64 -o "$RUNNER_TEMP/bin/kind"
+          chmod +x "$RUNNER_TEMP/bin/kind"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          git archive d91655238d5d15d16a607bd58b2a48ce5c457dc3 | tar -x -C "$RUNNER_TEMP/baseline"
+          python -c 'import yaml'
+      - name: Real Helmfile renders
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/baseline/deploy" && helmfile template --include-crds) > "$RUNNER_TEMP/base.yaml"
+          (cd deploy && helmfile template --include-crds) > "$RUNNER_TEMP/candidate.yaml"
+          python .github/validation/envoy.py compare "$RUNNER_TEMP/base.yaml" "$RUNNER_TEMP/candidate.yaml"
+      - name: Isolated kind and actual baseline
+        run: |
+          set -euo pipefail
+          kind create cluster --name envoy-validate --image kindest/node:v1.34.0
+          base="$RUNNER_TEMP/baseline/deploy"
+          install() { helm upgrade --install "$1" "$base" -n "$2" --create-namespace -f "$base/values.yaml" --set "$3.enabled=true" --skip-schema-validation --wait --timeout 8m; }
+          install cert-manager cert-manager cert-manager
+          install envoy-gateway envoy-gateway-system envoy-gateway
+          install envoy-ai-gateway-crds envoy-ai-gateway-system envoy-ai-gateway-crds
+          # Apply exact vendored KServe InferencePool and adjacent CRDs, not cloud credentials.
+          python .github/validation/envoy.py crds "$RUNNER_TEMP/base.yaml" > "$RUNNER_TEMP/gie.yaml"
+          kubectl apply --server-side -f "$RUNNER_TEMP/gie.yaml"
+          install envoy-ai-gateway envoy-ai-gateway-system envoy-ai-gateway
+          helm upgrade --install kserve-llm-gateway "$base" -n kserve --create-namespace -f "$base/values.yaml" --set gateway.enabled=true --set gateway.service.type=ClusterIP --skip-schema-validation --wait --timeout 8m
+          curl -fsSL https://raw.githubusercontent.com/theagentrouter/agent-router/3e7b0bf02dad2cf6b88a523af829a7b93eb5b8e1/examples/inference-pool/base.yaml > "$RUNNER_TEMP/upstream-fixture.yaml"
+          python .github/validation/envoy.py fixture "$RUNNER_TEMP/upstream-fixture.yaml" > "$RUNNER_TEMP/fixture.yaml"
+          kubectl apply -f "$RUNNER_TEMP/fixture.yaml"
+          kubectl rollout status deploy/mistral-upstream --timeout=5m
+          kubectl rollout status deploy/mistral-epp --timeout=5m
+          python .github/validation/envoy.py probe baseline
+          kubectl get gateway kserve-ingress-gateway -n kserve -o jsonpath='{.metadata.uid}' > "$RUNNER_TEMP/gateway.uid"
+          kubectl get inferencepool mistral -o jsonpath='{.metadata.uid}' > "$RUNNER_TEMP/pool.uid"
+          kubectl get aigatewayroute envoy-validate -o jsonpath='{.metadata.uid}' > "$RUNNER_TEMP/route.uid"
+      - name: Exact candidate upgrade and repeat traffic
+        run: |
+          set -euo pipefail
+          helm show crds deploy/charts/gateway-helm-v1.8.6.tgz | kubectl apply --server-side --force-conflicts -f -
+          helm upgrade envoy-gateway deploy -n envoy-gateway-system -f deploy/values.yaml --set envoy-gateway.enabled=true --skip-schema-validation --wait --timeout 8m
+          helm upgrade kserve-llm-gateway deploy -n kserve -f deploy/values.yaml --set gateway.enabled=true --set gateway.service.type=ClusterIP --skip-schema-validation --wait --timeout 8m
+          python .github/validation/envoy.py probe candidate
+          test "$(kubectl get gateway kserve-ingress-gateway -n kserve -o jsonpath='{.metadata.uid}')" = "$(cat "$RUNNER_TEMP/gateway.uid")"
+          test "$(kubectl get inferencepool mistral -o jsonpath='{.metadata.uid}')" = "$(cat "$RUNNER_TEMP/pool.uid")"
+          test "$(kubectl get aigatewayroute envoy-validate -o jsonpath='{.metadata.uid}')" = "$(cat "$RUNNER_TEMP/route.uid")"
+      - name: Diagnostics
+        if: failure()
+        run: |
+          kubectl get pods -A -o wide || true
+          kubectl get gateway,httproute,aigatewayroute,inferencepool -A -o yaml || true
+          kubectl logs -n envoy-gateway-system deploy/envoy-gateway --tail=100 || true
+          kubectl get deployments -n envoy-ai-gateway-system || true
+          kubectl logs -n envoy-ai-gateway-system deploy/ai-gateway-controller --tail=100 || true
+          kubectl logs deploy/mistral-epp --tail=80 || true
