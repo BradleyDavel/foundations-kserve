@@ -31,8 +31,7 @@ jobs:
           cmp kserve/deploy/Chart.yaml candidate/deploy/Chart.yaml
           cmp kserve/deploy/charts/keda-add-ons-http-0.16.0.tgz candidate/deploy/charts/keda-add-ons-http-0.16.0.tgz
           tar xOf candidate/deploy/charts/keda-add-ons-http-0.16.0.tgz keda-add-ons-http/Chart.yaml | grep -E '^version: 0.16.0$'
-          helmfile -f kserve/deploy/helmfile.yaml list -o json > base-releases.json
-          jq -e 'length == 17' base-releases.json
+          python3 -c "import yaml; assert len(yaml.safe_load(open('kserve/deploy/helmfile.yaml'))['releases'])==17"
           helmfile -f kserve/deploy/helmfile.yaml template > base.yml
           helmfile -f candidate/deploy/helmfile.yaml template > candidate.yml
           python3 - <<'PY'
