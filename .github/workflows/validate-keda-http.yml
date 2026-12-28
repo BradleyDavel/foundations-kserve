@@ -43,7 +43,7 @@ jobs:
           def versions(x):
               if isinstance(x,dict):
                   for k,v in x.items():
-                      if k=='app.kubernetes.io/version' and v=='0.16.0': x[k]='0.16.1'
+                      if k in ('app.kubernetes.io/version','httpscaledobjects.http.keda.sh/version') and v=='0.16.0': x[k]='0.16.1'
                       else: versions(v)
               elif isinstance(x,list):
                   for v in x: versions(v)
