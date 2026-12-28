@@ -51,7 +51,7 @@ jobs:
               if x==y: continue
               assert x['metadata']['name']==y['metadata']['name']
               assert x['kind']==y['kind']
-              assert x['metadata']['name'].startswith('keda-add-ons-http'), (x['kind'], x['metadata']['name'])
+              assert x['metadata']['name'].startswith(('keda-add-ons-http','keda-http-add-on')), (x['kind'], x['metadata']['name'])
               versions(x)
               if x['kind']=='Deployment':
                   for c,d in zip(x['spec']['template']['spec']['containers'],y['spec']['template']['spec']['containers']):
