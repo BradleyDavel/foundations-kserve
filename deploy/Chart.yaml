@@ -7,7 +7,7 @@ appVersion: "v0.21.0"
 
 dependencies:
   - name: cert-manager
-    version: v1.17.0
+    version: v1.21.4
     repository: https://charts.jetstack.io
     condition: cert-manager.enabled
 
