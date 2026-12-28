@@ -1,0 +1,142 @@
+name: Isolated KEDA HTTP runtime validation
+on:
+  push:
+    branches: [validation/keda-http-20261228]
+permissions: {}
+jobs:
+  upgrade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Render and exercise baseline-to-patched HTTP scaling
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          export PATH="$(go env GOPATH)/bin:$RUNNER_TEMP:$PATH"
+          go install sigs.k8s.io/kind@v0.30.0
+          curl -fsSLO https://github.com/helmfile/helmfile/releases/download/v1.1.7/helmfile_1.1.7_linux_amd64.tar.gz
+          curl -fsSLO https://github.com/helmfile/helmfile/releases/download/v1.1.7/helmfile_1.1.7_checksums.txt
+          grep ' helmfile_1.1.7_linux_amd64.tar.gz$' helmfile_1.1.7_checksums.txt | sha256sum -c
+          tar xzf helmfile_1.1.7_linux_amd64.tar.gz helmfile
+          helm plugin install https://github.com/databus23/helm-diff --version v3.12.5
+          git init kserve
+          git -C kserve fetch --depth=1 https://github.com/BradleyDavel/foundations-kserve.git 4eb4d05c5e291a4f201ce2f92ad030c04fb4bc99
+          git -C kserve checkout --detach FETCH_HEAD
+          git init candidate
+          git -C candidate fetch --depth=1 https://github.com/BradleyDavel/foundations-kserve.git ec8ff7e3c88e5d6042dfbf8825f17919deef70d2
+          git -C candidate checkout --detach FETCH_HEAD
+          # The publisher kept chart 0.16.0; confirm archive and lock unchanged.
+          cmp kserve/deploy/Chart.lock candidate/deploy/Chart.lock
+          cmp kserve/deploy/Chart.yaml candidate/deploy/Chart.yaml
+          cmp kserve/deploy/charts/keda-add-ons-http-0.16.0.tgz candidate/deploy/charts/keda-add-ons-http-0.16.0.tgz
+          tar xOf candidate/deploy/charts/keda-add-ons-http-0.16.0.tgz keda-add-ons-http/Chart.yaml | grep -E '^version: 0.16.0$'
+          helmfile -f kserve/deploy/helmfile.yaml list -o json > base-releases.json
+          jq -e 'length == 17' base-releases.json
+          helmfile -f kserve/deploy/helmfile.yaml template > base.yml
+          helmfile -f candidate/deploy/helmfile.yaml template > candidate.yml
+          python3 - <<'PY'
+          import yaml, re
+          a=[x for x in yaml.safe_load_all(open('base.yml')) if x]
+          b=[x for x in yaml.safe_load_all(open('candidate.yml')) if x]
+          assert len(a)==len(b)
+          changes=[]
+          for x,y in zip(a,b):
+              if x==y: continue
+              assert x['kind']=='Deployment', (x['kind'], x['metadata']['name'])
+              assert x['metadata']['name']==y['metadata']['name']
+              for c,d in zip(x['spec']['template']['spec']['containers'],y['spec']['template']['spec']['containers']):
+                  if c['image']!=d['image']:
+                      assert c['image'].endswith(':0.16.0') and d['image']==c['image'].replace(':0.16.0', ':0.16.1')
+                      changes.append((x['metadata']['name'],d['image']))
+                      c['image']=d['image']
+              assert x==y, x['metadata']['name']
+          assert len(changes)==3, changes
+          print('All 17 release renders: preserved',len(a),'objects; changed images',changes)
+          PY
+          kind create cluster --name keda-ci --image kindest/node:v1.34.0 --wait 180s
+          finish() {
+            code=$?
+            if [ "$code" -ne 0 ]; then
+              kubectl --context kind-keda-ci -n keda get deploy,pods -o wide || true
+              kubectl --context kind-keda-ci -n fixture get pods,scaledobject,hpa || true
+              kubectl --context kind-keda-ci -n keda logs deployment/keda-operator --tail=100 || true
+            fi
+            kind delete cluster --name keda-ci || true
+            exit "$code"
+          }
+          trap finish EXIT
+          kubectl config use-context kind-keda-ci
+          deploy() {
+            local root="$1" name="$2"
+            helmfile -f "$root/deploy/helmfile.yaml" -l "name=$name" sync
+          }
+          deploy kserve keda
+          deploy kserve keda-http-add-on
+          kubectl -n keda rollout status deployments --timeout=180s
+          kubectl create namespace fixture
+          kubectl -n fixture create deployment test-http --image=nginx:1.27-alpine
+          kubectl -n fixture expose deployment test-http --port 80
+          cat <<'YAML' | kubectl apply -f -
+          apiVersion: http.keda.sh/v1beta1
+          kind: InterceptorRoute
+          metadata:
+            name: test-http
+            namespace: fixture
+          spec:
+            target:
+              service: test-http
+              port: 80
+            rules:
+              - hosts: [fixture.test]
+            scalingMetric:
+              requestRate:
+                targetValue: 2
+                window: 15s
+                granularity: 1s
+          ---
+          apiVersion: keda.sh/v1alpha1
+          kind: ScaledObject
+          metadata:
+            name: test-http
+            namespace: fixture
+          spec:
+            scaleTargetRef:
+              name: test-http
+            minReplicaCount: 0
+            maxReplicaCount: 3
+            pollingInterval: 5
+            cooldownPeriod: 15
+            triggers:
+              - type: external-push
+                metadata:
+                  scalerAddress: keda-add-ons-http-external-scaler.keda:9090
+                  interceptorRoute: test-http
+          YAML
+          route_uid=$(kubectl -n fixture get interceptorroute/test-http -o jsonpath='{.metadata.uid}')
+          scaler_uid=$(kubectl -n fixture get scaledobject/test-http -o jsonpath='{.metadata.uid}')
+          service_uid=$(kubectl -n fixture get svc/test-http -o jsonpath='{.metadata.uid}')
+          target_uid=$(kubectl -n fixture get deploy/test-http -o jsonpath='{.metadata.uid}')
+          exercise() {
+            kubectl -n fixture wait interceptorroute/test-http --for=condition=Ready --timeout=120s
+            kubectl -n fixture wait scaledobject/test-http --for=condition=Ready --timeout=120s
+            kubectl -n fixture wait deploy/test-http --for=jsonpath='{.spec.replicas}'=0 --timeout=120s
+            kubectl -n fixture wait --for=delete pods -l app=test-http --timeout=120s
+            kubectl -n keda port-forward --address 127.0.0.1 svc/keda-add-ons-http-interceptor-proxy 18090:8080 > "$RUNNER_TEMP/http-port.log" 2>&1 &
+            forward=$!
+            for _ in {1..40}; do grep -q 'Forwarding from' "$RUNNER_TEMP/http-port.log" && break; sleep 1; done
+            curl --fail --silent --show-error --max-time 120 -H 'Host: fixture.test' http://127.0.0.1:18090/ > "$RUNNER_TEMP/http-response"
+            grep -q 'Welcome to nginx' "$RUNNER_TEMP/http-response"
+            kubectl -n fixture wait deploy/test-http --for=jsonpath='{.status.readyReplicas}'=1 --timeout=120s
+            kill "$forward"
+          }
+          exercise
+          deploy candidate keda-http-add-on
+          kubectl -n keda rollout status deployments --timeout=180s
+          kubectl -n keda get deploy -o json | jq -e '[.items[]|select(.metadata.name|startswith("keda-add-ons-http"))|.spec.template.spec.containers[].image|endswith(":0.16.1")] | length==3 and all'
+          test "$route_uid" = "$(kubectl -n fixture get interceptorroute/test-http -o jsonpath='{.metadata.uid}')"
+          test "$scaler_uid" = "$(kubectl -n fixture get scaledobject/test-http -o jsonpath='{.metadata.uid}')"
+          test "$service_uid" = "$(kubectl -n fixture get svc/test-http -o jsonpath='{.metadata.uid}')"
+          test "$target_uid" = "$(kubectl -n fixture get deploy/test-http -o jsonpath='{.metadata.uid}')"
+          exercise
+          echo "Passed baseline and patched actual interceptor HTTP cold start, nginx response and preserved existing resource UIDs."
