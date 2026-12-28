@@ -72,8 +72,10 @@ envoy-gateway:
   global:
     images:
       envoyGateway:
-        image: envoyproxy/gateway:v1.8.1
+        image: envoyproxy/gateway:v1.8.6
         pullPolicy: IfNotPresent
+      envoyProxy:
+        image: docker.io/envoyproxy/envoy:distroless-v1.38.9
   deployment:
     replicas: 1
     envoyGateway:
@@ -181,6 +183,7 @@ gateway:
       external-dns.alpha.kubernetes.io/hostname: llm-api.internal.foundations.cloud
   deployment:
     replicas: 1
+    image: docker.io/envoyproxy/envoy:distroless-v1.38.9
     resources:
       requests:
         cpu: 40m

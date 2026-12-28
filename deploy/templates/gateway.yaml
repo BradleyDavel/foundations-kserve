@@ -23,6 +23,9 @@ spec:
       envoyDeployment:
         replicas: {{ .deployment.replicas }}
         container:
+          {{- with .deployment.image }}
+          image: {{ . | quote }}
+          {{- end }}
           resources:
             {{- toYaml .deployment.resources | nindent 12 }}
       envoyService:

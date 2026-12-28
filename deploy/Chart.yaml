@@ -33,7 +33,7 @@ dependencies:
 
   - name: gateway-helm
     alias: envoy-gateway
-    version: v1.8.1
+    version: v1.8.6
     repository: oci://docker.io/envoyproxy
     condition: envoy-gateway.enabled
 
